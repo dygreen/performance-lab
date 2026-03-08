@@ -1,0 +1,1002 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PERF.LAB — 프로젝트 성능 분석</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&family=DM+Sans:wght@400;500;700&family=Noto+Sans+KR:wght@300;400;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #080c10;
+      --panel: #0d1117;
+      --border: #1e2a38;
+      --accent: #00e5ff;
+      --accent2: #ff4d6d;
+      --accent3: #a3ff70;
+      --warn: #ffb700;
+      --text: #dde6f0;
+      --muted: #8ba4be;
+      --font-mono: 'Space Mono', monospace;
+      --font-display: 'Syne', sans-serif;
+      --font-number: 'DM Sans', sans-serif;
+      --font-body: 'Noto Sans KR', sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: var(--bg); color: var(--text); font-family: var(--font-body);
+    }
+
+    body::before { content: ''; position: fixed; inset: 0; background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,229,255,0.012) 2px, rgba(0,229,255,0.012) 4px); pointer-events: none; z-index: 9999; }
+
+    /* 전체 레이아웃: header 고정 + main 나머지 높이 전부 사용 */
+    .app-shell { display: flex; flex-direction: column; width: 100%; height: 100vh; overflow: hidden; }
+
+    /* HEADER */
+    header { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; border-bottom: 1px solid var(--border); background: rgba(8,12,16,0.94); backdrop-filter: blur(14px); z-index: 100; }
+    .logo { font-family: var(--font-display); font-size: 1.5rem; font-weight: 800; letter-spacing: -0.03em; color: #fff; }
+    .logo span { color: var(--accent); }
+    .header-right { display: flex; gap: 20px; align-items: center; }
+    .status-bar { display: flex; gap: 20px; align-items: center; font-family: var(--font-mono); font-size: 0.68rem; }
+    .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent3); animation: blink 1.4s infinite; display: inline-block; margin-right: 6px; }
+    .status-dot.offline { background: var(--accent2); animation: none; }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.25} }
+
+    .server-status { font-family: var(--font-mono); font-size: 0.65rem; padding: 4px 12px; border: 1px solid var(--border); color: var(--muted); }
+    .server-status.connected { border-color: rgba(163,255,112,0.4); color: var(--accent3); }
+    .server-status.error { border-color: rgba(255,77,109,0.4); color: var(--accent2); }
+
+    .btn-run { background: var(--accent); color: #000; border: none; padding: 10px 24px; font-family: var(--font-mono); font-size: 0.72rem; font-weight: 700; cursor: pointer; letter-spacing: 0.08em; transition: all 0.2s; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px)); }
+    .btn-run:hover:not(:disabled) { background: #fff; transform: translateY(-1px); }
+    .btn-run:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-run.running { background: var(--accent2); color: #fff; animation: pulse-btn 0.9s infinite; }
+    @keyframes pulse-btn { 0%,100%{opacity:1} 50%{opacity:0.65} }
+
+    /* MAIN */
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 290px 1fr;
+      gap: 0;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    /* SIDEBAR */
+    .sidebar {
+      display: flex; flex-direction: column; gap: 0;
+      width: 290px; flex-shrink: 0;
+      overflow-y: auto; overflow-x: hidden;
+      border-right: 1px solid var(--border);
+      padding: 20px 16px;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    .sidebar > * + * { margin-top: 14px; }
+    .sidebar::-webkit-scrollbar { width: 4px; }
+    .sidebar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+    .panel { background: var(--panel); border: 1px solid var(--border); padding: 14px 16px; position: relative; }
+    .panel::before { content: ''; position: absolute; top: 0; left: 0; width: 3px; height: 100%; background: var(--accent); }
+    .panel-label { font-family: var(--font-mono); font-size: 0.6rem; color: var(--muted); letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .panel-label .tag { background: var(--border); padding: 2px 8px; font-size: 0.58rem; }
+
+    .url-input-wrap input { width: 100%; background: #060a0e; border: 1px solid var(--border); color: var(--accent); font-family: var(--font-mono); font-size: 0.74rem; padding: 10px 12px; outline: none; transition: border-color 0.2s; }
+    .url-input-wrap input:focus { border-color: var(--accent); }
+    .url-input-wrap input::placeholder { color: var(--muted); }
+
+    .device-toggle { display: flex; gap: 8px; margin-top: 10px; }
+    .device-btn { flex: 1; background: transparent; border: 1px solid var(--border); color: var(--muted); font-family: var(--font-mono); font-size: 0.65rem; padding: 7px; cursor: pointer; transition: all 0.2s; }
+    .device-btn.active { background: rgba(0,229,255,0.1); border-color: var(--accent); color: var(--accent); }
+
+    select { width: 100%; background: #060a0e; border: 1px solid var(--border); color: var(--text); font-family: var(--font-mono); font-size: 0.7rem; padding: 8px 10px; outline: none; cursor: pointer; margin-top: 10px; }
+
+    /* SCORE RINGS */
+    .score-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .score-item { text-align: center; }
+    .ring-wrap { position: relative; width: 72px; height: 72px; margin: 0 auto 6px; }
+    .ring-wrap svg { transform: rotate(-90deg); }
+    .ring-bg { fill: none; stroke: var(--border); stroke-width: 5; }
+    .ring-fill { fill: none; stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset 1.2s cubic-bezier(.4,0,.2,1); }
+    .ring-val { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 1rem; font-weight: 700; color: #fff; }
+    .score-label { font-size: 0.62rem; color: var(--muted); letter-spacing: 0.05em; }
+
+    /* HISTORY */
+    .history-list { display: flex; flex-direction: column; gap: 6px; max-height: 160px; overflow-y: auto; }
+    .history-list::-webkit-scrollbar { width: 3px; }
+    .history-list::-webkit-scrollbar-thumb { background: var(--border); }
+    .history-item { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: rgba(255,255,255,0.02); border: 1px solid transparent; cursor: pointer; font-family: var(--font-mono); font-size: 0.63rem; transition: all 0.15s; }
+    .history-item:hover { border-color: var(--border); background: rgba(0,229,255,0.04); }
+    .h-url { color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 155px; }
+    .h-score { color: var(--accent3); font-weight: 700; }
+
+    /* CONTENT */
+    .content-area {
+      flex: 1; min-width: 0;
+      display: flex; flex-direction: column; gap: 16px;
+      overflow-y: auto; overflow-x: hidden;
+      padding: 20px 24px;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    .content-area::-webkit-scrollbar { width: 4px; }
+    .content-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    /* METRICS ROW */
+    .metrics-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+    .metric-card { background: var(--panel); border: 1px solid var(--border); padding: 16px; position: relative; overflow: hidden; }
+    .metric-card::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: 0; transition: opacity 0.3s; }
+    .metric-card:hover::after { opacity: 1; }
+    .metric-name { font-family: var(--font-mono); font-size: 0.58rem; color: #7a9bb5; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 8px; }
+    .metric-val { font-family: var(--font-number); font-size: 1.9rem; font-weight: 700; color: #fff; line-height: 1; letter-spacing: -0.02em; }
+    .metric-unit { font-family: var(--font-mono); font-size: 0.6rem; color: var(--muted); margin-top: 4px; }
+    .metric-badge { display: inline-block; padding: 2px 8px; font-family: var(--font-mono); font-size: 0.58rem; margin-top: 8px; letter-spacing: 0.04em; }
+    .badge-good { background: rgba(163,255,112,0.12); color: var(--accent3); border: 1px solid rgba(163,255,112,0.3); }
+    .badge-warn { background: rgba(255,183,0,0.12); color: var(--warn); border: 1px solid rgba(255,183,0,0.3); }
+    .badge-bad { background: rgba(255,77,109,0.12); color: var(--accent2); border: 1px solid rgba(255,77,109,0.3); }
+
+    /* TABS */
+    .tabs-panel { background: var(--panel); border: 1px solid var(--border); }
+    .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); padding: 0 20px; }
+    .tab { font-family: var(--font-mono); font-size: 0.63rem; letter-spacing: 0.1em; color: var(--muted); padding: 12px 18px; cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.2s; text-transform: uppercase; }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .tab:hover:not(.active) { color: var(--text); }
+    .tab-body { padding: 16px 20px 20px; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    /* CHARTS */
+    .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    .chart-panel { background: #060a0e; border: 1px solid var(--border); padding: 16px; }
+    .chart-title { font-family: var(--font-mono); font-size: 0.62rem; color: var(--muted); letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .live-tag { color: var(--accent3); animation: blink 1.4s infinite; }
+    canvas { width: 100% !important; display: block; }
+
+    /* SYS INFO */
+    .sysinfo-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; }
+    .si-card { background: #060a0e; border: 1px solid var(--border); padding: 14px; }
+    .si-label { font-family: var(--font-mono); font-size: 0.58rem; color: var(--muted); margin-bottom: 6px; letter-spacing: 0.1em; }
+    .si-val { font-family: var(--font-number); font-size: 1.4rem; font-weight: 700; color: #fff; letter-spacing: -0.02em; }
+    .si-sub { font-family: var(--font-mono); font-size: 0.6rem; color: var(--muted); margin-top: 4px; }
+
+    /* FILE TABLE */
+    .file-table { width: 100%; border-collapse: collapse; }
+    .file-table th { font-family: var(--font-mono); font-size: 0.58rem; color: var(--muted); letter-spacing: 0.12em; text-transform: uppercase; text-align: left; padding: 0 12px 10px; border-bottom: 1px solid var(--border); }
+    .file-table td { padding: 10px 12px; font-family: var(--font-mono); font-size: 0.7rem; border-bottom: 1px solid rgba(30,42,56,0.4); }
+    .file-table tr:last-child td { border-bottom: none; }
+    .file-table tr:hover td { background: rgba(0,229,255,0.025); }
+    .file-name { color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; display: block; }
+    .bar-wrap { display: flex; align-items: center; gap: 10px; }
+    .bar-track { flex: 1; height: 4px; background: var(--border); overflow: hidden; }
+    .bar-fill { height: 100%; transition: width 1s cubic-bezier(.4,0,.2,1); }
+
+    /* WATERFALL */
+    .wf-item { display: grid; grid-template-columns: 170px 1fr 70px; gap: 10px; align-items: center; margin-bottom: 8px; font-family: var(--font-mono); font-size: 0.63rem; }
+    .wf-label { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wf-bar-wrap { position: relative; height: 18px; background: rgba(255,255,255,0.03); }
+    .wf-bar { position: absolute; height: 100%; opacity: 0.9; }
+    .wf-time { color: var(--muted); text-align: right; }
+
+    /* RECOMMENDATIONS */
+    .reco-list { display: flex; flex-direction: column; gap: 10px; }
+    .reco-item { display: flex; gap: 14px; padding: 14px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); }
+    .reco-icon { font-size: 1.1rem; flex-shrink: 0; margin-top: 1px; }
+    .reco-title { font-size: 0.84rem; font-weight: 700; color: #fff; margin-bottom: 4px; }
+    .reco-desc { font-size: 0.75rem; color: var(--muted); line-height: 1.6; }
+    .reco-meta { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+    .reco-impact { font-family: var(--font-mono); font-size: 0.58rem; padding: 2px 8px; }
+    .impact-high { background: rgba(255,77,109,0.1); color: var(--accent2); border: 1px solid rgba(255,77,109,0.3); }
+    .impact-med { background: rgba(255,183,0,0.1); color: var(--warn); border: 1px solid rgba(255,183,0,0.3); }
+    .impact-low { background: rgba(163,255,112,0.1); color: var(--accent3); border: 1px solid rgba(163,255,112,0.3); }
+    .reco-saving { font-family: var(--font-mono); font-size: 0.62rem; color: var(--accent3); }
+
+    /* LOADING */
+    .loading-overlay { position: fixed; inset: 0; background: rgba(8,12,16,0.94); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 1000; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+    .loading-overlay.active { opacity: 1; pointer-events: all; }
+    .loader-text { font-family: var(--font-mono); font-size: 0.82rem; color: var(--accent); letter-spacing: 0.15em; margin-bottom: 20px; }
+    .loader-bar-track { width: 320px; height: 2px; background: var(--border); position: relative; overflow: hidden; }
+    .loader-bar-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.4s ease; }
+    .loader-steps { margin-top: 24px; display: flex; flex-direction: column; gap: 8px; min-width: 320px; }
+    .loader-step { font-family: var(--font-mono); font-size: 0.65rem; color: var(--muted); display: flex; align-items: center; gap: 10px; opacity: 0.7; transition: all 0.3s; }
+    .loader-step.active { opacity: 1; color: var(--accent); }
+    .loader-step.active::before { content: '▶'; animation: blink 0.8s infinite; }
+    .loader-step.done { opacity: 1; color: var(--accent3); }
+    .loader-step.done::before { content: '✓'; }
+    .loader-step:not(.active):not(.done)::before { content: '○'; }
+
+    /* EMPTY */
+    .empty-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px; color: var(--muted); text-align: center; background: var(--panel); border: 1px solid var(--border); min-height: 300px; }
+    .empty-icon { font-size: 3rem; margin-bottom: 16px; opacity: 0.25; }
+    .empty-text { font-family: var(--font-mono); font-size: 0.78rem; letter-spacing: 0.1em; }
+    .empty-sub { margin-top: 8px; font-family: var(--font-mono); font-size: 0.62rem; color: var(--muted); }
+
+    /* ERROR BANNER */
+    .error-banner { background: rgba(255,77,109,0.08); border: 1px solid rgba(255,77,109,0.4); padding: 14px 18px; font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent2); display: none; }
+    .error-banner.active { display: block; }
+
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    .fade-in { animation: fadeUp 0.45s ease forwards; }
+
+    @media (max-width: 1100px) {
+      main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+      .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); max-height: 280px; }
+      .metrics-row { grid-template-columns: repeat(3,1fr); }
+      .charts-row { grid-template-columns: 1fr; }
+      .sysinfo-grid { grid-template-columns: repeat(2,1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- LOADING OVERLAY -->
+  <div class="loading-overlay" id="loadingOverlay">
+    <div class="loader-text" id="loaderText">ANALYZING...</div>
+    <div class="loader-bar-track"><div class="loader-bar-fill" id="loaderBar"></div></div>
+    <div class="loader-steps" id="loaderSteps">
+      <div class="loader-step" id="step-launch">Chrome 브라우저 실행 중</div>
+      <div class="loader-step" id="step-configure">분석 설정 구성 중</div>
+      <div class="loader-step" id="step-analyze">페이지 로딩 및 분석</div>
+      <div class="loader-step" id="step-parse">결과 데이터 처리 중</div>
+      <div class="loader-step" id="step-done">완료</div>
+    </div>
+  </div>
+
+  <header>
+    <div class="logo">PERF<span>.</span>LAB</div>
+    <div class="header-right">
+      <div class="status-bar">
+        <span><span class="status-dot" id="serverDot"></span><span id="serverStatusText">서버 연결 중...</span></span>
+        <span id="clock" style="color:var(--accent);">--:--:--</span>
+      </div>
+      <div class="server-status" id="serverBadge">CONNECTING</div>
+      <button class="btn-run" id="runBtn" onclick="runAnalysis()" disabled>▶ RUN ANALYSIS</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- SIDEBAR -->
+    <div class="sidebar">
+      <div class="panel">
+        <div class="panel-label">대상 설정 <span class="tag">CONFIG</span></div>
+        <div class="url-input-wrap">
+          <input type="text" id="urlInput" placeholder="https://your-site.com 또는 http://localhost:3000" value="">
+        </div>
+        <div class="device-toggle">
+          <button class="device-btn active" onclick="setDevice(this,'desktop')">💻 Desktop</button>
+          <button class="device-btn" onclick="setDevice(this,'mobile')">📱 Mobile</button>
+        </div>
+        <select id="throttle">
+          <option value="none">네트워크: 제한 없음</option>
+          <option value="4g">4G LTE</option>
+          <option value="fast3g">Fast 3G</option>
+          <option value="slow3g">Slow 3G</option>
+        </select>
+        <select id="categories" multiple style="height:90px;margin-top:10px;" title="Ctrl/Cmd 클릭으로 복수 선택">
+          <option value="performance" selected>성능 (Performance)</option>
+          <option value="accessibility" selected>접근성 (Accessibility)</option>
+          <option value="best-practices" selected>모범 사례 (Best Practices)</option>
+          <option value="seo" selected>SEO</option>
+        </select>
+        <div style="font-family:var(--font-mono);font-size:0.58rem;color:var(--muted);margin-top:5px;">Ctrl/Cmd 클릭으로 복수 선택</div>
+      </div>
+
+      <!-- SCORES -->
+      <div class="panel" id="scorePanel">
+        <div class="panel-label">성능 점수 <span class="tag">SCORES</span></div>
+        <div class="score-grid">
+          <div class="score-item">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 72 72" width="72" height="72">
+                <circle class="ring-bg" cx="36" cy="36" r="31"/>
+                <circle class="ring-fill" id="ring-perf" cx="36" cy="36" r="31" stroke="var(--accent3)" stroke-dasharray="194.8" stroke-dashoffset="194.8"/>
+              </svg>
+              <div class="ring-val" id="val-perf">--</div>
+            </div>
+            <div class="score-label">성능</div>
+          </div>
+          <div class="score-item">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 72 72" width="72" height="72">
+                <circle class="ring-bg" cx="36" cy="36" r="31"/>
+                <circle class="ring-fill" id="ring-seo" cx="36" cy="36" r="31" stroke="var(--accent)" stroke-dasharray="194.8" stroke-dashoffset="194.8"/>
+              </svg>
+              <div class="ring-val" id="val-seo">--</div>
+            </div>
+            <div class="score-label">SEO</div>
+          </div>
+          <div class="score-item">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 72 72" width="72" height="72">
+                <circle class="ring-bg" cx="36" cy="36" r="31"/>
+                <circle class="ring-fill" id="ring-a11y" cx="36" cy="36" r="31" stroke="var(--warn)" stroke-dasharray="194.8" stroke-dashoffset="194.8"/>
+              </svg>
+              <div class="ring-val" id="val-a11y">--</div>
+            </div>
+            <div class="score-label">접근성</div>
+          </div>
+          <div class="score-item">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 72 72" width="72" height="72">
+                <circle class="ring-bg" cx="36" cy="36" r="31"/>
+                <circle class="ring-fill" id="ring-bp" cx="36" cy="36" r="31" stroke="var(--accent2)" stroke-dasharray="194.8" stroke-dashoffset="194.8"/>
+              </svg>
+              <div class="ring-val" id="val-bp">--</div>
+            </div>
+            <div class="score-label">모범사례</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- HISTORY -->
+      <div class="panel">
+        <div class="panel-label">분석 기록 <span class="tag">HISTORY</span></div>
+        <div class="history-list" id="historyList">
+          <div style="font-family:var(--font-mono);font-size:0.63rem;color:var(--muted);text-align:center;padding:16px 0;">기록 없음</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONTENT -->
+    <div class="content-area">
+      <div class="error-banner" id="errorBanner"></div>
+
+      <!-- EMPTY STATE -->
+      <div class="empty-state" id="emptyState">
+        <div class="empty-icon">⚡</div>
+        <div class="empty-text">URL을 입력하고 RUN ANALYSIS를 실행하세요</div>
+        <div class="empty-sub">실제 Lighthouse 분석 · CPU · 메모리 · 번들 크기 · 네트워크 워터폴</div>
+      </div>
+
+      <!-- RESULTS -->
+      <div id="results" style="display:none;">
+
+        <!-- METRICS ROW -->
+        <div class="metrics-row fade-in">
+          <div class="metric-card">
+            <div class="metric-name">LCP</div>
+            <div class="metric-val" id="m-lcp">--</div>
+            <div class="metric-unit">Largest Contentful Paint</div>
+            <div class="metric-badge" id="b-lcp">--</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-name">INP / FID</div>
+            <div class="metric-val" id="m-fid">--</div>
+            <div class="metric-unit">Interaction to Next Paint</div>
+            <div class="metric-badge" id="b-fid">--</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-name">CLS</div>
+            <div class="metric-val" id="m-cls">--</div>
+            <div class="metric-unit">Cumulative Layout Shift</div>
+            <div class="metric-badge" id="b-cls">--</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-name">TTFB</div>
+            <div class="metric-val" id="m-ttfb">--</div>
+            <div class="metric-unit">Time to First Byte</div>
+            <div class="metric-badge" id="b-ttfb">--</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-name">TBT</div>
+            <div class="metric-val" id="m-tbt">--</div>
+            <div class="metric-unit">Total Blocking Time</div>
+            <div class="metric-badge" id="b-tbt">--</div>
+          </div>
+        </div>
+
+        <!-- TABS -->
+        <div class="tabs-panel fade-in">
+          <div class="tabs">
+            <div class="tab active" onclick="switchTab('overview')">개요</div>
+            <div class="tab" onclick="switchTab('files')">파일 분석</div>
+            <div class="tab" onclick="switchTab('network')">네트워크</div>
+            <div class="tab" onclick="switchTab('recommendations')">개선 제안</div>
+          </div>
+          <div class="tab-body">
+
+            <!-- OVERVIEW -->
+            <div class="tab-content active" id="tab-overview">
+              <div class="charts-row">
+                <div class="chart-panel">
+                  <div class="chart-title">FCP / LCP / TTI 타임라인</div>
+                  <canvas id="timelineChart" height="140"></canvas>
+                </div>
+                <div class="chart-panel">
+                  <div class="chart-title">카테고리별 점수</div>
+                  <canvas id="radarChart" height="140"></canvas>
+                </div>
+              </div>
+              <div class="sysinfo-grid">
+                <div class="si-card">
+                  <div class="si-label">BUNDLE SIZE</div>
+                  <div class="si-val" id="si-bundle">--</div>
+                  <div class="si-sub">총 전송 크기</div>
+                </div>
+                <div class="si-card">
+                  <div class="si-label">REQUESTS</div>
+                  <div class="si-val" id="si-req">--</div>
+                  <div class="si-sub">네트워크 요청 수</div>
+                </div>
+                <div class="si-card">
+                  <div class="si-label">JS EXEC TIME</div>
+                  <div class="si-val" id="si-js">--</div>
+                  <div class="si-sub">JavaScript 실행 시간</div>
+                </div>
+                <div class="si-card">
+                  <div class="si-label">DOM NODES</div>
+                  <div class="si-val" id="si-dom">--</div>
+                  <div class="si-sub">DOM 노드 수</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- FILES -->
+            <div class="tab-content" id="tab-files">
+              <table class="file-table">
+                <thead>
+                <tr>
+                  <th>파일명</th>
+                  <th>타입</th>
+                  <th style="width:220px;">크기 (원본)</th>
+                  <th>전송 크기</th>
+                  <th>캐시</th>
+                </tr>
+                </thead>
+                <tbody id="fileTableBody"></tbody>
+              </table>
+            </div>
+
+            <!-- NETWORK -->
+            <div class="tab-content" id="tab-network">
+              <div style="font-family:var(--font-mono);font-size:0.6rem;color:var(--muted);margin-bottom:14px;letter-spacing:0.1em;">
+                네트워크 워터폴 — 리소스별 로딩 타임라인
+              </div>
+              <div style="display:flex;gap:16px;margin-bottom:12px;font-family:var(--font-mono);font-size:0.6rem;">
+                <span style="display:flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;background:#00e5ff;display:inline-block;"></span>HTML</span>
+                <span style="display:flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;background:#ffb700;display:inline-block;"></span>JS</span>
+                <span style="display:flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;background:#a3ff70;display:inline-block;"></span>CSS</span>
+                <span style="display:flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;background:#ff4d6d;display:inline-block;"></span>IMG</span>
+                <span style="display:flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;background:#b97cff;display:inline-block;"></span>기타</span>
+              </div>
+              <div id="waterfallContainer"></div>
+            </div>
+
+            <!-- RECOMMENDATIONS -->
+            <div class="tab-content" id="tab-recommendations">
+              <div class="reco-list" id="recoList"></div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // ═══════════════════════════════════════════════
+    // CONFIG — 서버 주소 (실제 서버에 맞게 수정)
+    // ═══════════════════════════════════════════════
+    const SERVER_URL = 'http://localhost:3001';
+    const WS_URL = 'ws://localhost:3001';
+
+    // ─── STATE ──────────────────────────────────────
+    let currentDevice = 'desktop';
+    let wsClient = null;
+    let wsClientId = null;
+    let cpuInterval = null;
+    let isAnalyzing = false;
+    let lastResult = null;
+    const history = [];
+
+    // ─── CLOCK ──────────────────────────────────────
+    setInterval(() => {
+      document.getElementById('clock').textContent = new Date().toLocaleTimeString('ko-KR');
+    }, 1000);
+
+    // ─── SERVER HEALTH CHECK ─────────────────────────
+    async function checkServer() {
+      try {
+        const res = await fetch(`${SERVER_URL}/api/health`, { signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+          setServerStatus(true);
+          loadHistory();
+        } else {
+          setServerStatus(false);
+        }
+      } catch {
+        setServerStatus(false);
+      }
+    }
+
+    function setServerStatus(ok) {
+      const dot = document.getElementById('serverDot');
+      const text = document.getElementById('serverStatusText');
+      const badge = document.getElementById('serverBadge');
+      const btn = document.getElementById('runBtn');
+
+      if (ok) {
+        dot.classList.remove('offline');
+        text.textContent = 'SERVER ONLINE';
+        badge.textContent = 'CONNECTED';
+        badge.className = 'server-status connected';
+        btn.disabled = false;
+      } else {
+        dot.classList.add('offline');
+        text.textContent = 'SERVER OFFLINE';
+        badge.textContent = 'DISCONNECTED';
+        badge.className = 'server-status error';
+        btn.disabled = true;
+        showError('서버에 연결할 수 없습니다. npm start로 서버를 먼저 실행해주세요. (' + SERVER_URL + ')');
+      }
+    }
+
+    // 5초마다 헬스체크
+    checkServer();
+    setInterval(checkServer, 5000);
+
+    // ─── WEBSOCKET ───────────────────────────────────
+    function connectWebSocket(onMessage) {
+      wsClientId = Date.now() + Math.random().toString(36).slice(2);
+      wsClient = new WebSocket(WS_URL);
+
+      wsClient.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          onMessage(data);
+        } catch (e) {}
+      };
+
+      wsClient.onerror = () => {};
+      return wsClientId;
+    }
+
+    // ─── DEVICE TOGGLE ───────────────────────────────
+    function setDevice(btn, val) {
+      currentDevice = val;
+      document.querySelectorAll('.device-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+
+    // ─── TAB SWITCH ──────────────────────────────────
+    function switchTab(name) {
+      const tabNames = ['overview','files','network','recommendations'];
+      document.querySelectorAll('.tab').forEach((t, i) => {
+        t.classList.toggle('active', tabNames[i] === name);
+      });
+      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+    }
+
+    // ─── ANALYSIS ────────────────────────────────────
+    async function runAnalysis() {
+      if (isAnalyzing) return;
+      const url = document.getElementById('urlInput').value.trim();
+      if (!url) { showError('URL을 입력해주세요.'); return; }
+
+      isAnalyzing = true;
+      hideError();
+
+      const btn = document.getElementById('runBtn');
+      btn.textContent = '⏸ ANALYZING...';
+      btn.classList.add('running');
+      btn.disabled = true;
+
+      const throttle = document.getElementById('throttle').value;
+      const catSelect = document.getElementById('categories');
+      const categories = Array.from(catSelect.selectedOptions).map(o => o.value);
+
+      // WebSocket 연결 (진행상황)
+      const stepMap = {
+        'launch': 'step-launch',
+        'configure': 'step-configure',
+        'analyze': 'step-analyze',
+        'parse': 'step-parse',
+        'done': 'step-done',
+      };
+      const stepOrder = ['step-launch','step-configure','step-analyze','step-parse','step-done'];
+      const stepProgress = { 'launch': 20, 'configure': 40, 'analyze': 70, 'parse': 90, 'done': 100 };
+
+      showLoader();
+
+      connectWebSocket((msg) => {
+        if (msg.type === 'progress' && stepMap[msg.step]) {
+          updateLoaderStep(stepMap[msg.step], stepOrder, stepProgress[msg.step] || 50);
+          document.getElementById('loaderText').textContent = msg.message;
+        }
+      });
+
+      try {
+        const res = await fetch(`${SERVER_URL}/api/analyze`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url,
+            device: currentDevice,
+            throttle,
+            categories,
+            clientId: wsClientId
+          }),
+          signal: AbortSignal.timeout(120000) // 2분 타임아웃
+        });
+
+        const json = await res.json();
+
+        if (!res.ok || !json.success) {
+          throw new Error(json.error || '분석 실패');
+        }
+
+        hideLoader();
+        renderResults(json.data);
+        addToHistory({ url, score: json.data.scores.perf });
+
+        // 서버에 히스토리 저장
+        fetch(`${SERVER_URL}/api/history/save`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, score: json.data.scores.perf })
+        }).catch(() => {});
+
+      } catch (err) {
+        hideLoader();
+        showError('분석 오류: ' + err.message);
+        console.error(err);
+      } finally {
+        isAnalyzing = false;
+        btn.textContent = '▶ RUN ANALYSIS';
+        btn.classList.remove('running');
+        btn.disabled = false;
+      }
+    }
+
+    // ─── LOADER ──────────────────────────────────────
+    let currentStepIdx = 0;
+
+    function showLoader() {
+      currentStepIdx = 0;
+      document.querySelectorAll('.loader-step').forEach(s => s.classList.remove('active','done'));
+      document.getElementById('loaderBar').style.width = '5%';
+      document.getElementById('loaderText').textContent = 'ANALYZING...';
+      document.getElementById('loadingOverlay').classList.add('active');
+
+      // 첫 스텝 활성화
+      document.getElementById('step-launch').classList.add('active');
+    }
+
+    function updateLoaderStep(stepId, stepOrder, progress) {
+      const idx = stepOrder.indexOf(stepId);
+      stepOrder.forEach((s, i) => {
+        const el = document.getElementById(s);
+        if (i < idx) { el.classList.remove('active'); el.classList.add('done'); }
+        else if (i === idx) { el.classList.add('active'); el.classList.remove('done'); }
+        else { el.classList.remove('active','done'); }
+      });
+      document.getElementById('loaderBar').style.width = progress + '%';
+    }
+
+    function hideLoader() {
+      document.getElementById('loaderBar').style.width = '100%';
+      setTimeout(() => {
+        document.getElementById('loadingOverlay').classList.remove('active');
+      }, 400);
+    }
+
+    // ─── RENDER RESULTS ──────────────────────────────
+    function renderResults(data) {
+      lastResult = data;
+      document.getElementById('emptyState').style.display = 'none';
+      document.getElementById('results').style.display = 'block';
+
+      // Scores
+      animateRing('ring-perf', 'val-perf', data.scores.perf);
+      animateRing('ring-seo', 'val-seo', data.scores.seo);
+      animateRing('ring-a11y', 'val-a11y', data.scores.a11y);
+      animateRing('ring-bp', 'val-bp', data.scores.bp);
+
+      // Vitals
+      renderVitals(data.vitals);
+
+      // Sys info
+      document.getElementById('si-bundle').textContent = data.systemInfo.bundle;
+      document.getElementById('si-req').textContent = data.systemInfo.requests;
+      document.getElementById('si-js').textContent = data.systemInfo.jsExec?.displayValue || '--';
+      document.getElementById('si-dom').textContent = data.systemInfo.domNodes;
+
+      // Charts
+      renderTimelineChart(data.vitals);
+      renderRadarChart(data.scores);
+
+      // Files
+      renderFileTable(data.files);
+
+      // Waterfall
+      renderWaterfall(data.waterfall);
+
+      // Recos
+      renderRecos(data.recommendations);
+
+      switchTab('overview');
+    }
+
+    function renderVitals(vitals) {
+      const set = (mId, bId, metric, good, poor) => {
+        const el = document.getElementById(mId);
+        const badge = document.getElementById(bId);
+        if (!metric || metric.value == null) { el.textContent = '--'; badge.textContent = '--'; return; }
+        el.textContent = metric.displayValue || '--';
+        const val = metric.value;
+        let cls, txt;
+        if (val <= good) { cls = 'badge-good'; txt = '양호'; }
+        else if (val <= poor) { cls = 'badge-warn'; txt = '개선 필요'; }
+        else { cls = 'badge-bad'; txt = '나쁨'; }
+        badge.className = 'metric-badge ' + cls;
+        badge.textContent = txt;
+      };
+
+      set('m-lcp', 'b-lcp', vitals.lcp, 2500, 4000);
+      set('m-fid', 'b-fid', vitals.fid, 100, 300);
+      set('m-cls', 'b-cls', vitals.cls, 100, 250); // ×1000 for CLS
+      set('m-ttfb', 'b-ttfb', vitals.ttfb, 200, 600);
+      set('m-tbt', 'b-tbt', vitals.tbt, 200, 600);
+    }
+
+    function animateRing(ringId, valId, score) {
+      const circ = 194.8;
+      const ring = document.getElementById(ringId);
+      const val = document.getElementById(valId);
+      const offset = circ - (score / 100) * circ;
+      setTimeout(() => {
+        ring.style.strokeDashoffset = offset;
+        let cur = 0;
+        const step = score / 40;
+        const t = setInterval(() => {
+          cur = Math.min(cur + step, score);
+          val.textContent = Math.round(cur);
+          if (cur >= score) clearInterval(t);
+        }, 25);
+      }, 200);
+    }
+
+    // ─── CHARTS ──────────────────────────────────────
+    function renderTimelineChart(vitals) {
+      const ctx = document.getElementById('timelineChart').getContext('2d');
+      ctx.canvas.width = ctx.canvas.offsetWidth * 2;
+      ctx.canvas.height = 140 * 2;
+      const w = ctx.canvas.width, h = ctx.canvas.height;
+      ctx.clearRect(0,0,w,h);
+
+      const metrics = [
+        { label: 'FCP', val: vitals.fcp?.value || 0, color: '#a3ff70' },
+        { label: 'LCP', val: vitals.lcp?.value || 0, color: '#00e5ff' },
+        { label: 'TTI', val: vitals.tti?.value || 0, color: '#ffb700' },
+        { label: 'TBT', val: vitals.tbt?.value || 0, color: '#ff4d6d' },
+      ];
+
+      const maxVal = Math.max(...metrics.map(m => m.val), 1000);
+      const pad = { top: 20, right: 20, bottom: 40, left: 50 };
+      const cw = w - pad.left - pad.right;
+      const ch = h - pad.top - pad.bottom;
+      const bw = cw / metrics.length;
+
+      // Grid
+      ctx.strokeStyle = 'rgba(30,42,56,0.8)';
+      ctx.lineWidth = 1;
+      [0, 0.25, 0.5, 0.75, 1].forEach(r => {
+        const y = pad.top + ch * (1 - r);
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke();
+        ctx.fillStyle = 'rgba(74,85,104,0.9)';
+        ctx.font = '18px Space Mono, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(((maxVal * r)/1000).toFixed(1)+'s', pad.left - 6, y + 6);
+      });
+
+      metrics.forEach((m, i) => {
+        const barH = (m.val / maxVal) * ch;
+        const x = pad.left + i * bw + bw * 0.2;
+        const bwInner = bw * 0.6;
+        const y = pad.top + ch - barH;
+
+        const grad = ctx.createLinearGradient(0, y, 0, pad.top + ch);
+        grad.addColorStop(0, m.color);
+        grad.addColorStop(1, m.color + '22');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, bwInner, barH);
+
+        ctx.fillStyle = m.color;
+        ctx.font = 'bold 20px Space Mono, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(m.label, x + bwInner/2, pad.top + ch + 28);
+
+        ctx.fillStyle = '#fff';
+        ctx.font = '18px Space Mono, monospace';
+        ctx.fillText((m.val/1000).toFixed(2)+'s', x + bwInner/2, y - 8);
+      });
+    }
+
+    function renderRadarChart(scores) {
+      const ctx = document.getElementById('radarChart').getContext('2d');
+      ctx.canvas.width = ctx.canvas.offsetWidth * 2;
+      ctx.canvas.height = 140 * 2;
+      const w = ctx.canvas.width, h = ctx.canvas.height;
+      ctx.clearRect(0,0,w,h);
+
+      const cx = w/2, cy = h/2;
+      const r = Math.min(w,h) * 0.34;
+      const items = [
+        { label: '성능', val: scores.perf, color: '#a3ff70' },
+        { label: 'SEO', val: scores.seo, color: '#00e5ff' },
+        { label: '접근성', val: scores.a11y, color: '#ffb700' },
+        { label: '모범사례', val: scores.bp, color: '#ff4d6d' },
+      ];
+      const n = items.length;
+
+      // Grid rings
+      [0.25, 0.5, 0.75, 1].forEach(scale => {
+        ctx.beginPath();
+        items.forEach((_, i) => {
+          const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
+          const x = cx + Math.cos(angle) * r * scale;
+          const y = cy + Math.sin(angle) * r * scale;
+          i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(30,42,56,0.9)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      });
+
+      // Axes
+      items.forEach((_, i) => {
+        const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(angle) * r, cy + Math.sin(angle) * r);
+        ctx.strokeStyle = 'rgba(30,42,56,0.9)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      });
+
+      // Data
+      ctx.beginPath();
+      items.forEach((item, i) => {
+        const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
+        const dist = r * (item.val / 100);
+        const x = cx + Math.cos(angle) * dist;
+        const y = cy + Math.sin(angle) * dist;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(0,229,255,0.12)';
+      ctx.fill();
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Labels
+      items.forEach((item, i) => {
+        const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
+        const lx = cx + Math.cos(angle) * (r + 36);
+        const ly = cy + Math.sin(angle) * (r + 36);
+        ctx.fillStyle = item.color;
+        ctx.font = 'bold 20px Space Mono, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(item.val, lx, ly);
+        ctx.fillStyle = 'rgba(74,85,104,0.9)';
+        ctx.font = '18px Noto Sans KR, sans-serif';
+        ctx.fillText(item.label, lx, ly + 22);
+      });
+    }
+
+    // ─── FILE TABLE ──────────────────────────────────
+    function renderFileTable(files) {
+      const colors = { JS:'#ffb700', CSS:'#00e5ff', IMG:'#ff4d6d', FONT:'#a3ff70', HTML:'#b97cff', XHR:'#fff', FETCH:'#fff', OTHER:'#8ba4be' };
+      const maxSize = files[0]?.size || 1;
+
+      document.getElementById('fileTableBody').innerHTML = files.map(f => `
+    <tr>
+      <td><span class="file-name" title="${f.url}">${f.name}</span></td>
+      <td><span style="color:${colors[f.type]||'#8ba4be'};font-family:var(--font-mono);font-size:0.6rem;">${f.type}</span></td>
+      <td>
+        <div class="bar-wrap">
+          <div class="bar-track"><div class="bar-fill" style="width:${(f.size/maxSize*100).toFixed(1)}%;background:${colors[f.type]||'#8ba4be'};"></div></div>
+          <span style="font-family:var(--font-mono);font-size:0.65rem;color:#fff;white-space:nowrap;">${f.sizeFormatted}</span>
+        </div>
+      </td>
+      <td style="color:var(--accent3);">${f.transferFormatted}</td>
+      <td><span style="font-family:var(--font-mono);font-size:0.6rem;color:${f.cached?'var(--accent3)':'var(--muted)'};">${f.cached ? '✓ HIT' : 'MISS'}</span></td>
+    </tr>
+  `).join('');
+    }
+
+    // ─── WATERFALL ───────────────────────────────────
+    function renderWaterfall(items) {
+      if (!items || !items.length) {
+        document.getElementById('waterfallContainer').innerHTML = '<div style="font-family:var(--font-mono);font-size:0.65rem;color:var(--muted);padding:20px 0;">데이터 없음</div>';
+        return;
+      }
+      const typeColors = { HTML:'#00e5ff', JS:'#ffb700', CSS:'#a3ff70', IMG:'#ff4d6d', FONT:'#b97cff', OTHER:'#8ba4be', XHR:'#fff', FETCH:'#fff', MEDIA:'#ff8c42' };
+      const maxEnd = Math.max(...items.map(i => i.startMs + i.durationMs));
+
+      document.getElementById('waterfallContainer').innerHTML = items.map(item => {
+        const startPct = (item.startMs / maxEnd) * 100;
+        const widthPct = Math.max((item.durationMs / maxEnd) * 100, 0.5);
+        const color = typeColors[item.type] || '#8ba4be';
+        return `
+      <div class="wf-item">
+        <div class="wf-label" title="${item.url}">${item.name}</div>
+        <div class="wf-bar-wrap">
+          <div class="wf-bar" style="left:${startPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;background:${color};"></div>
+        </div>
+        <div class="wf-time">${item.durationMs}ms</div>
+      </div>
+    `;
+      }).join('');
+    }
+
+    // ─── RECOMMENDATIONS ─────────────────────────────
+    function renderRecos(recos) {
+      if (!recos || !recos.length) {
+        document.getElementById('recoList').innerHTML = '<div style="font-family:var(--font-mono);font-size:0.7rem;color:var(--accent3);padding:20px 0;">✓ 모든 항목이 양호합니다!</div>';
+        return;
+      }
+      document.getElementById('recoList').innerHTML = recos.map(r => `
+    <div class="reco-item">
+      <div class="reco-icon">${r.icon}</div>
+      <div>
+        <div class="reco-title">${r.title}</div>
+        <div class="reco-desc">${r.desc}</div>
+        <div class="reco-meta">
+          <div class="reco-impact impact-${r.impact}">영향도: ${r.impact === 'high' ? '높음 🔴' : r.impact === 'med' ? '중간 🟡' : '낮음 🟢'}</div>
+          ${r.displayValue ? `<div class="reco-saving">${r.displayValue}</div>` : ''}
+        </div>
+      </div>
+    </div>
+  `).join('');
+    }
+
+    // ─── HISTORY ─────────────────────────────────────
+    function addToHistory(entry) {
+      history.unshift({ ...entry, time: new Date().toLocaleTimeString('ko-KR') });
+      if (history.length > 10) history.pop();
+      renderHistoryList();
+    }
+
+    function renderHistoryList() {
+      const list = document.getElementById('historyList');
+      if (!history.length) {
+        list.innerHTML = '<div style="font-family:var(--font-mono);font-size:0.63rem;color:var(--muted);text-align:center;padding:16px 0;">기록 없음</div>';
+        return;
+      }
+      list.innerHTML = history.map(h => `
+    <div class="history-item" onclick="document.getElementById('urlInput').value='${h.url}';runAnalysis();">
+      <div>
+        <div class="h-url">${h.url}</div>
+        <div style="color:var(--muted);font-size:0.58rem;margin-top:2px;">${h.time}</div>
+      </div>
+      <div class="h-score">${h.score}</div>
+    </div>
+  `).join('');
+    }
+
+    async function loadHistory() {
+      try {
+        const res = await fetch(`${SERVER_URL}/api/history`);
+        const data = await res.json();
+        data.forEach(h => history.push(h));
+        renderHistoryList();
+      } catch {}
+    }
+
+    // ─── ERROR HELPERS ────────────────────────────────
+    function showError(msg) {
+      const el = document.getElementById('errorBanner');
+      el.textContent = '⚠ ' + msg;
+      el.classList.add('active');
+    }
+    function hideError() {
+      document.getElementById('errorBanner').classList.remove('active');
+    }
+  </script>
+</div><!-- /.app-shell -->
+</body>
+</html>
